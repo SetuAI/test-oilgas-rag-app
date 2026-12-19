@@ -35,7 +35,7 @@ export async function POST(req: Request) {
         instructions: INSTRUCTIONS,
         prompt: digest,
       });
-      return r.output;
+      return { ...r.output, usage: r.totalUsage };
     }
     const r = await generateText({ model: models.chat, instructions: `${INSTRUCTIONS}\n\n${JSON_SHAPE}`, prompt: digest, maxOutputTokens: 8000 });
     const raw = extractJson(r.text) as { profile: unknown; suggestions: unknown[] };
@@ -45,7 +45,7 @@ export async function POST(req: Request) {
       const p = widgetSpecSchema.safeParse({ period: "", drivers: [], ...(s as object) });
       return p.success ? [p.data] : [];
     });
-    return { profile, suggestions };
+    return { profile, suggestions, usage: r.totalUsage };
   };
 
   const [analysis, chunks] = await Promise.all([
@@ -62,5 +62,9 @@ export async function POST(req: Request) {
     .map((s, i) => ({ ...s, id: `s${i}` }))
     .filter((s) => checkWidget(workbook, s) === null);
 
-  return Response.json({ profile: analysis.out.profile, suggestions, chunks });
+  const u = analysis.out.usage;
+  return Response.json({
+    profile: analysis.out.profile, suggestions, chunks,
+    usage: { input: u?.inputTokens ?? 0, output: u?.outputTokens ?? 0 },
+  });
 }

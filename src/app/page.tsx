@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdownLite from "@/components/Markdown";
 import { Widget } from "@/components/Widget";
 import { ModelSettings } from "@/components/ModelSettings";
+import { UsagePanel } from "@/components/UsagePanel";
+import { clearUsage, loadUsage, recordUsage, type UsageEvent } from "@/lib/usage";
 import type { LlmConfig } from "@/lib/ai-models";
 import { parseWorkbook } from "@/lib/parse";
 import { safeEvaluate } from "@/lib/formula";
@@ -24,9 +26,17 @@ export default function Home() {
 
   const [llm, setLlm] = useState<LlmConfig | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [usage, setUsage] = useState<UsageEvent[]>([]);
+  const [showUsage, setShowUsage] = useState(false);
   useEffect(() => {
     try { const s = localStorage.getItem("llm"); if (s) setLlm(JSON.parse(s)); } catch {}
+    setUsage(loadUsage());
   }, []);
+  const logUsage = (kind: UsageEvent["kind"], u?: { input: number; output: number }) => {
+    const c = ctx.current.llm;
+    if (!u || !c) return;
+    setUsage(recordUsage({ ts: Date.now(), kind, provider: c.provider === "openai" ? "OpenAI" : "Hugging Face", model: c.model, input: u.input, output: u.output }));
+  };
 
   const ctx = useRef<{ wb: Workbook | null; chunks: Chunk[]; profile: Profile | null; llm: LlmConfig | null }>({ wb: null, chunks: [], profile: null, llm: null });
   ctx.current = { wb, chunks, profile, llm };
@@ -35,7 +45,10 @@ export default function Home() {
     api: "/api/chat",
     body: () => ({ workbook: ctx.current.wb, chunks: ctx.current.chunks, profile: ctx.current.profile, llm: ctx.current.llm }),
   }), []);
-  const { messages, sendMessage, status, setMessages, error: chatError } = useChat({ transport });
+  const { messages, sendMessage, status, setMessages, error: chatError } = useChat({
+    transport,
+    onFinish: ({ message }) => logUsage("question", (message.metadata as { usage?: { input: number; output: number } } | undefined)?.usage),
+  });
 
   async function onFile(file: File) {
     setErr(""); setStage("parsing"); setSuggestions([]); setBoard([]); setProfile(null); setChunks([]); setMessages([]);
@@ -56,6 +69,7 @@ export default function Home() {
       if (!res.ok) throw new Error(json.error ?? `Ingest failed (${res.status})`);
       setProfile(json.profile); setSuggestions(json.suggestions); setChunks(json.chunks);
       if (json.warning) setErr(json.warning);
+      logUsage("analysis", json.usage);
       setStage("ready");
     } catch (e) { setErr((e as Error).message); setStage("error"); }
   }
@@ -78,6 +92,9 @@ export default function Home() {
             <p className="text-sm text-slate-400">Upload any financial statement workbook. The agent learns it, suggests analyses, and builds interactive widgets.</p>
           </div>
           <div className="flex items-center gap-2">
+          <button onClick={() => setShowUsage((v) => !v)} className="btn-ghost !py-2 !text-sm" title="Token usage">
+            Usage · {(usage.reduce((a, e) => a + e.input + e.output, 0) / 1000).toFixed(1)}k tok
+          </button>
           <button onClick={() => setShowSettings(true)} className="btn-ghost !py-2 !text-sm flex items-center gap-2" title="Model settings">
             <span className={`h-2 w-2 rounded-full ${llm ? "bg-emerald-400" : "bg-amber-400"}`} />
             {llm ? `${llm.provider === "openai" ? "OpenAI" : "HF"} · ${llm.model.split("/").pop()}` : "Connect model"}
@@ -89,6 +106,7 @@ export default function Home() {
           </div>
         </header>
 
+        {showUsage && <UsagePanel events={usage} onClear={() => { clearUsage(); setUsage([]); }} onClose={() => setShowUsage(false)} />}
         {showSettings && <ModelSettings initial={llm} onSave={saveModel} onClose={() => setShowSettings(false)} />}
         {!llm && !wb && (
           <div className="rounded-lg border border-amber-800 bg-amber-950/30 p-3 text-sm text-amber-200 flex items-center justify-between gap-3">

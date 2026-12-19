@@ -78,5 +78,14 @@ ${FORMULA_RULES}`,
     },
   });
 
-  return createUIMessageStreamResponse({ stream: toUIMessageStream({ stream: result.stream }) });
+  return createUIMessageStreamResponse({
+    stream: toUIMessageStream({
+      stream: result.stream,
+      // send token usage to the browser so the usage widget can log it
+      messageMetadata: ({ part }) =>
+        part.type === "finish"
+          ? { usage: { input: part.totalUsage.inputTokens ?? 0, output: part.totalUsage.outputTokens ?? 0 } }
+          : undefined,
+    }),
+  });
 }
