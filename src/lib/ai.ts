@@ -1,9 +1,16 @@
+import { openai } from "@ai-sdk/openai";
 import { cosineSimilarity, embed, embedMany } from "ai";
 import type { Chunk } from "./types";
 
-// Served through the Vercel AI Gateway (OIDC auth on Vercel, or AI_GATEWAY_API_KEY locally).
-export const CHAT_MODEL = process.env.CHAT_MODEL ?? "anthropic/claude-sonnet-4.5";
-export const EMBED_MODEL = process.env.EMBED_MODEL ?? "openai/text-embedding-3-small";
+// If OPENAI_API_KEY is set, call OpenAI directly; otherwise go through the
+// Vercel AI Gateway (OIDC auth on Vercel, or AI_GATEWAY_API_KEY locally).
+const direct = !!process.env.OPENAI_API_KEY;
+export const CHAT_MODEL = direct
+  ? openai(process.env.CHAT_MODEL ?? "gpt-4o")
+  : process.env.CHAT_MODEL ?? "anthropic/claude-sonnet-4.5";
+export const EMBED_MODEL = direct
+  ? openai.embedding(process.env.EMBED_MODEL ?? "text-embedding-3-small")
+  : process.env.EMBED_MODEL ?? "openai/text-embedding-3-small";
 const DIMS = 256;
 
 export async function embedChunks(chunks: Chunk[]): Promise<Chunk[]> {
