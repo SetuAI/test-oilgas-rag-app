@@ -49,7 +49,10 @@ export async function POST(req: Request) {
   };
 
   const [analysis, chunks] = await Promise.all([
-    analyse().then((out) => ({ out, error: null as string | null })).catch((e: Error) => ({ out: null, error: e.message })),
+    analyse().then((out) => ({ out, error: null as string | null })).catch((e: Error & { statusCode?: number }) => ({
+      out: null,
+      error: e.statusCode === 401 || e.statusCode === 403 ? "the API key/token was rejected - check it in 'Connect model'." : e.message || String(e),
+    })),
     embedChunks(models, baseChunks).catch(() => baseChunks), // lexical fallback if embeddings fail
   ]);
 
