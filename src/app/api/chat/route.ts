@@ -8,7 +8,7 @@ import {
   type UIMessage,
 } from "ai";
 import { z } from "zod";
-import { CHAT_MODEL, FORMULA_RULES, retrieve } from "@/lib/ai";
+import { FORMULA_RULES, getModels, retrieve, type LlmConfig } from "@/lib/ai";
 import { safeEvaluate } from "@/lib/formula";
 import type { Chunk, Profile, Workbook } from "@/lib/types";
 import { widgetSpecSchema } from "@/lib/types";
@@ -17,15 +17,18 @@ import { checkWidget } from "@/lib/validate";
 export const maxDuration = 120;
 
 export async function POST(req: Request) {
-  const { messages, workbook, chunks, profile }: {
-    messages: UIMessage[]; workbook: Workbook; chunks: Chunk[]; profile?: Profile;
+  const { messages, workbook, chunks, profile, llm }: {
+    messages: UIMessage[]; workbook: Workbook; chunks: Chunk[]; profile?: Profile; llm?: LlmConfig;
   } = await req.json();
 
   if (!workbook?.items?.length)
     return Response.json({ error: "Upload a workbook first." }, { status: 400 });
 
+  let models;
+  try { models = getModels(llm); } catch (e) { return Response.json({ error: (e as Error).message }, { status: 400 }); }
+
   const result = streamText({
-    model: CHAT_MODEL,
+    model: models.chat,
     instructions: `You are an agentic financial analyst for a CFO, working on the uploaded workbook "${workbook.fileName}".
 ${profile ? `Company profile: ${JSON.stringify(profile)}` : ""}
 Periods available: ${workbook.periods.join(", ")}.
@@ -37,7 +40,7 @@ ${FORMULA_RULES}`,
       search_workbook: tool({
         description: "Semantic search over every line item and note in the workbook. Returns matching chunks with item keys and values.",
         inputSchema: z.object({ query: z.string(), k: z.number().min(1).max(15).default(6) }),
-        execute: async ({ query, k }) => retrieve(query, chunks ?? [], k),
+        execute: async ({ query, k }) => retrieve(models, query, chunks ?? [], k),
       }),
       list_items: tool({
         description: "List item keys and labels, optionally filtered by sheet name.",

@@ -1,14 +1,16 @@
 "use client";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, isToolUIPart, getToolName } from "ai";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdownLite from "@/components/Markdown";
 import { Widget } from "@/components/Widget";
+import { ModelSettings } from "@/components/ModelSettings";
+import type { LlmConfig } from "@/lib/ai-models";
 import { parseWorkbook } from "@/lib/parse";
 import { safeEvaluate } from "@/lib/formula";
 import type { Chunk, Profile, WidgetSpec, Workbook } from "@/lib/types";
 
-type Stage = "idle" | "parsing" | "learning" | "ready" | "error";
+type Stage = "idle" | "parsing" | "needs-model" | "learning" | "ready" | "error";
 
 export default function Home() {
   const [wb, setWb] = useState<Workbook | null>(null);
@@ -20,28 +22,48 @@ export default function Home() {
   const [err, setErr] = useState("");
   const [tab, setTab] = useState<"dashboard" | "suggestions" | "data" | "formula">("suggestions");
 
-  const ctx = useRef<{ wb: Workbook | null; chunks: Chunk[]; profile: Profile | null }>({ wb: null, chunks: [], profile: null });
-  ctx.current = { wb, chunks, profile };
+  const [llm, setLlm] = useState<LlmConfig | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  useEffect(() => {
+    try { const s = localStorage.getItem("llm"); if (s) setLlm(JSON.parse(s)); } catch {}
+  }, []);
+
+  const ctx = useRef<{ wb: Workbook | null; chunks: Chunk[]; profile: Profile | null; llm: LlmConfig | null }>({ wb: null, chunks: [], profile: null, llm: null });
+  ctx.current = { wb, chunks, profile, llm };
 
   const transport = useMemo(() => new DefaultChatTransport({
     api: "/api/chat",
-    body: () => ({ workbook: ctx.current.wb, chunks: ctx.current.chunks, profile: ctx.current.profile }),
+    body: () => ({ workbook: ctx.current.wb, chunks: ctx.current.chunks, profile: ctx.current.profile, llm: ctx.current.llm }),
   }), []);
   const { messages, sendMessage, status, setMessages, error: chatError } = useChat({ transport });
 
   async function onFile(file: File) {
-    setErr(""); setStage("parsing"); setSuggestions([]); setBoard([]); setProfile(null); setMessages([]);
+    setErr(""); setStage("parsing"); setSuggestions([]); setBoard([]); setProfile(null); setChunks([]); setMessages([]);
     try {
       const parsed = parseWorkbook(await file.arrayBuffer(), file.name);
       if (!parsed.items.length) throw new Error("Couldn't find any numeric line items. Expect sheets with a header row of periods and rows of line items.");
-      setWb(parsed); setChunks([]); setStage("learning"); setTab("suggestions");
-      const res = await fetch("/api/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workbook: parsed }) });
+      setWb(parsed); setTab("suggestions");
+      if (ctx.current.llm) await learn(parsed, ctx.current.llm);
+      else { setStage("needs-model"); setShowSettings(true); }
+    } catch (e) { setErr((e as Error).message); setStage("error"); }
+  }
+
+  async function learn(parsed: Workbook, cfg: LlmConfig) {
+    setErr(""); setStage("learning"); setProfile(null); setSuggestions([]);
+    try {
+      const res = await fetch("/api/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workbook: parsed, llm: cfg }) });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? `Ingest failed (${res.status})`);
       setProfile(json.profile); setSuggestions(json.suggestions); setChunks(json.chunks);
       if (json.warning) setErr(json.warning);
       setStage("ready");
     } catch (e) { setErr((e as Error).message); setStage("error"); }
+  }
+
+  function saveModel(cfg: LlmConfig | null) {
+    setLlm(cfg); ctx.current.llm = cfg; setShowSettings(false);
+    if (cfg) localStorage.setItem("llm", JSON.stringify(cfg)); else localStorage.removeItem("llm");
+    if (cfg && wb && !profile) learn(wb, cfg);
   }
 
   const pin = (s: WidgetSpec) => { setBoard((b) => b.some((x) => x.id === s.id) ? b : [...b, s]); };
@@ -55,12 +77,25 @@ export default function Home() {
             <h1 className="text-2xl font-bold tracking-tight">Financial RAG Agent <span className="text-sky-400">· CFO workspace</span></h1>
             <p className="text-sm text-slate-400">Upload any financial statement workbook. The agent learns it, suggests analyses, and builds interactive widgets.</p>
           </div>
+          <div className="flex items-center gap-2">
+          <button onClick={() => setShowSettings(true)} className="btn-ghost !py-2 !text-sm flex items-center gap-2" title="Model settings">
+            <span className={`h-2 w-2 rounded-full ${llm ? "bg-emerald-400" : "bg-amber-400"}`} />
+            {llm ? `${llm.provider === "openai" ? "OpenAI" : "HF"} · ${llm.model.split("/").pop()}` : "Connect model"}
+          </button>
           <label className="btn-primary cursor-pointer !px-4 !py-2 !text-sm">
             {wb ? "Upload another .xlsx" : "Upload .xlsx"}
-            <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+            <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onFile(f); }} />
           </label>
+          </div>
         </header>
 
+        {showSettings && <ModelSettings initial={llm} onSave={saveModel} onClose={() => setShowSettings(false)} />}
+        {!llm && !wb && (
+          <div className="rounded-lg border border-amber-800 bg-amber-950/30 p-3 text-sm text-amber-200 flex items-center justify-between gap-3">
+            <span>Connect a model first: bring your own OpenAI API key, or a Hugging Face token to use Qwen models.</span>
+            <button className="btn-primary" onClick={() => setShowSettings(true)}>Connect model</button>
+          </div>
+        )}
         {!wb && stage !== "parsing" && <Dropzone onFile={onFile} />}
         {err && <div className="rounded-lg border border-rose-800 bg-rose-950/40 p-3 text-sm text-rose-300">{err}</div>}
 
@@ -74,7 +109,12 @@ export default function Home() {
                   <p className="text-sm text-slate-300 mt-1">{profile.summary}</p>
                   <ul className="mt-2 grid gap-1 text-sm list-disc pl-5 text-slate-300">{profile.highlights.map((h, i) => <li key={i}>{h}</li>)}</ul>
                 </>
-              ) : stage === "ready" || stage === "error" ? <p className="text-sm text-slate-400">AI profile unavailable — data, formula lab and charts still work.</p>
+              ) : stage === "needs-model" ? (
+                <div className="text-sm text-slate-300 flex items-center gap-3">Workbook parsed. Connect a model to let the agent learn it. <button className="btn-primary" onClick={() => setShowSettings(true)}>Connect model</button></div>
+              ) : stage === "ready" || stage === "error" ? (
+                <div className="text-sm text-slate-400 flex items-center gap-3">AI profile unavailable — data, formula lab and charts still work.
+                  {llm && <button className="btn-ghost" onClick={() => learn(wb, llm)}>Retry analysis</button>}</div>
+              )
                 : <Pulse text={stage === "learning" ? "Reading statements, embedding line items, profiling the business…" : "Parsing…"} />}
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 text-sm grid gap-1 content-start">
@@ -144,7 +184,7 @@ export default function Home() {
           {busy && <Pulse text="Thinking…" />}
           {chatError && <div className="text-xs text-rose-400">Agent error: {chatError.message}</div>}
         </div>
-        <ChatInput disabled={!wb || stage !== "ready" || busy} onSend={(t) => sendMessage({ text: t })} />
+        <ChatInput disabled={!wb || !llm || stage !== "ready" || busy} onSend={(t) => sendMessage({ text: t })} />
       </aside>
     </main>
   );
