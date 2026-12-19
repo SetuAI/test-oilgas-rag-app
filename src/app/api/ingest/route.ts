@@ -23,11 +23,14 @@ You are given a parsed financial workbook (any industry). First profile it. Then
 Mix widget types: include at least 2 scenario widgets with sliders, 1 waterfall, 1 heatmap, 1 kpi, 1 donut. Prefer derived metrics (margins, ratios, per-unit, conversion) over raw lines. Each 'why' must cite a concrete number.
 ${FORMULA_RULES}`,
       prompt: digest,
-    }),
+    }).then((r) => ({ out: r.output, error: null as string | null }))
+      .catch((e: Error) => ({ out: null, error: e.message })),
     embedChunks(buildChunks(workbook)).catch(() => buildChunks(workbook)), // lexical fallback if embeddings fail
   ]);
 
-  const out = analysis.output;
+  if (!analysis.out)
+    return Response.json({ profile: null, suggestions: [], chunks, warning: `AI analysis unavailable: ${analysis.error}` });
+  const out = analysis.out;
   const suggestions = out.suggestions
     .map((s, i) => ({ ...s, id: `s${i}` }))
     .filter((s) => checkWidget(workbook, s) === null);

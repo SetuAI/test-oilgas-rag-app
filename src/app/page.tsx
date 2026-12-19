@@ -27,7 +27,7 @@ export default function Home() {
     api: "/api/chat",
     body: () => ({ workbook: ctx.current.wb, chunks: ctx.current.chunks, profile: ctx.current.profile }),
   }), []);
-  const { messages, sendMessage, status, setMessages } = useChat({ transport });
+  const { messages, sendMessage, status, setMessages, error: chatError } = useChat({ transport });
 
   async function onFile(file: File) {
     setErr(""); setStage("parsing"); setSuggestions([]); setBoard([]); setProfile(null); setMessages([]);
@@ -39,6 +39,7 @@ export default function Home() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? `Ingest failed (${res.status})`);
       setProfile(json.profile); setSuggestions(json.suggestions); setChunks(json.chunks);
+      if (json.warning) setErr(json.warning);
       setStage("ready");
     } catch (e) { setErr((e as Error).message); setStage("error"); }
   }
@@ -73,7 +74,8 @@ export default function Home() {
                   <p className="text-sm text-slate-300 mt-1">{profile.summary}</p>
                   <ul className="mt-2 grid gap-1 text-sm list-disc pl-5 text-slate-300">{profile.highlights.map((h, i) => <li key={i}>{h}</li>)}</ul>
                 </>
-              ) : <Pulse text={stage === "learning" ? "Reading statements, embedding line items, profiling the business…" : "Parsing…"} />}
+              ) : stage === "ready" || stage === "error" ? <p className="text-sm text-slate-400">AI profile unavailable — data, formula lab and charts still work.</p>
+                : <Pulse text={stage === "learning" ? "Reading statements, embedding line items, profiling the business…" : "Parsing…"} />}
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 text-sm grid gap-1 content-start">
               <Stat k="File" v={wb.fileName} />
@@ -140,6 +142,7 @@ export default function Home() {
             </div>
           ))}
           {busy && <Pulse text="Thinking…" />}
+          {chatError && <div className="text-xs text-rose-400">Agent error: {chatError.message}</div>}
         </div>
         <ChatInput disabled={!wb || stage !== "ready" || busy} onSend={(t) => sendMessage({ text: t })} />
       </aside>
